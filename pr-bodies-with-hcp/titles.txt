@@ -1,0 +1,16 @@
+feat: wallet pairing and owner chat (agent-connect 1/14)
+feat: data rooms for a paired agent (agent-connect 2/14)
+ci: Linux test job, release gate and prebuilt release binaries (agent-connect 3/14)
+feat: optional HCP Context Client behind the `hcp` feature (agent-connect 4/14)
+feat: second host front-end, headless daemon, serve fixes and multi-memory reads (agent-connect 5/14)
+feat: D63 pairing protocol and vta-sdk 0.99 (agent-connect 6/14)
+feat(pair): explicit capability list, granter from the session store, vta-sdk 0.102 (agent-connect 7/14)
+feat(rooms): every mention answered, room-withdraw, replies to the agent's own messages (agent-connect 8/14)
+feat(connect): keep queued messages, wake the phone after a reply, heartbeat, log file (agent-connect 9/14)
+feat(memory): memory names, default save memory, suggest_note, recall of later grants (agent-connect 10/14)
+feat(hcp): match number wording, binding message, VTA-ask connect (agent-connect 11/14)
+feat(pair): link version choice and keeping a working pairing (agent-connect 12/14)
+feat(daemon): memory tools in claude and codex turns, instructions command (agent-connect 13/14)
+ci(release): aarch64 macOS built on the Intel runner, archives built with `hcp` (agent-connect 14/14)
+
+---

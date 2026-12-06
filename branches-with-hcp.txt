@@ -1,0 +1,14 @@
+stack/1-pairing-chat 9e9ee44 tree=399bda3
+stack/2-rooms 47e789a tree=14411bd
+stack/3-ci-release 9eb7f2d tree=4caac63
+stack/4-hcp 091bb42 tree=458dc08
+stack/5-hosts-daemon eac459a tree=cc80977
+stack/6-d63-pairing 1c50840 tree=01aa8f7
+stack/7-pair-granter-sdk 3e38fe9 tree=98de269
+stack/8-rooms-replies a214cbe tree=e83c7e4
+stack/9-owner-session af3e33c tree=896d6d1
+stack/10-memory-recall 54f8168 tree=1f9ea85
+stack/11-hcp-connect 0e8de54 tree=53dde80
+stack/12-pair-repair d10c3cf tree=147eb03
+stack/13-daemon-tools 3215b9d tree=05e3d53
+stack/14-release-builds 7553b46 tree=c4944d6
