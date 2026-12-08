@@ -57,18 +57,57 @@ pub fn introduction_path(config_path: &Path) -> PathBuf {
     config_path.with_file_name("connect-introduction.json")
 }
 
-/// What identifies the pairing `serve` is running on: the config and the granter and introduction files beside it, as
-/// their bytes. A new pairing rewrites them, so a changed value means the running owner is for a pairing that is gone.
-/// A file that is not there counts as empty. The config's `boundContexts` is left out: the memories a paired agent
-/// reads move with its grant on the same pairing ([`crate::bound`]), and that is not a new pairing.
+/// What identifies the pairing `serve` is running on: the config and the granter file beside it, as their bytes. A
+/// new pairing rewrites them, so a changed value means the running owner is for a pairing that is gone. A file that is
+/// not there counts as empty. The config's `boundContexts` is left out: the memories a paired agent reads move with
+/// its grant on the same pairing ([`crate::bound`]), and that is not a new pairing.
+///
+/// The introduction file is left out too: the owner writes it itself when it applies Keyring's introduction, and that
+/// is not a new pairing. Counting it reopened the mediator session right after the first introduction, and whatever
+/// the old session had already been handed (the chat sent just after it) was lost. [`PairingWatch`] still takes the
+/// introduction being deleted, which only `pair` does, as a new pairing.
 pub fn pairing_fingerprint(config_path: &Path) -> Vec<u8> {
     let mut out = config_without_bound(config_path);
     out.push(0);
-    for path in [granter_path(config_path), introduction_path(config_path)] {
-        out.extend(std::fs::read(&path).unwrap_or_default());
-        out.push(0);
-    }
+    out.extend(std::fs::read(granter_path(config_path)).unwrap_or_default());
+    out.push(0);
     out
+}
+
+/// Whether the pairing `serve` opened on is still the one on disk. A new `pair` is seen as either:
+/// - a changed [`pairing_fingerprint`] (config or granter), or
+/// - the introduction file deleted after this watch saw it there. `pair` deletes it ([`start_after_pairing`]); the
+///   owner only ever writes it. A re-pair of the same agent name at the same VTA, approved by the same phone, can
+///   leave the config and granter byte for byte as they were, so this is what tells that case apart.
+///
+/// The introduction appearing or being rewritten is not a change: that is the owner applying an introduction on the
+/// pairing it already runs. Once a change is seen, it stays seen.
+pub struct PairingWatch {
+    config_path: PathBuf,
+    fingerprint: Vec<u8>,
+    introduction_seen: bool,
+}
+
+impl PairingWatch {
+    pub fn open(config_path: &Path) -> Self {
+        Self {
+            config_path: config_path.to_path_buf(),
+            fingerprint: pairing_fingerprint(config_path),
+            introduction_seen: introduction_path(config_path).exists(),
+        }
+    }
+
+    /// Whether the pairing on disk is no longer the one this watch opened on.
+    pub fn changed(&mut self) -> bool {
+        if pairing_fingerprint(&self.config_path) != self.fingerprint {
+            return true;
+        }
+        if introduction_path(&self.config_path).exists() {
+            self.introduction_seen = true;
+            return false;
+        }
+        self.introduction_seen
+    }
 }
 
 /// The config's bytes with its `boundContexts` taken out; a file that is not a JSON object, as it is.
@@ -1354,10 +1393,10 @@ mod pairing_fingerprint_tests {
     use super::*;
 
     #[test]
-    fn changes_with_the_introduction_or_granter_and_not_otherwise() {
+    fn changes_with_the_config_or_granter_and_not_with_the_introduction() {
         let dir = tempfile::tempdir().unwrap();
         let cfg = dir.path().join("config.json");
-        std::fs::write(&cfg, "{}").unwrap();
+        std::fs::write(&cfg, "{\"sessionKey\":\"a\"}").unwrap();
         let before = pairing_fingerprint(&cfg);
         assert_eq!(
             before,
@@ -1365,15 +1404,66 @@ mod pairing_fingerprint_tests {
             "stable while nothing changes"
         );
         std::fs::write(introduction_path(&cfg), "{\"chatDid\":\"did:example:a\"}").unwrap();
-        let first = pairing_fingerprint(&cfg);
-        assert_ne!(before, first, "a new introduction is a new pairing");
-        std::fs::write(introduction_path(&cfg), "{\"chatDid\":\"did:example:b\"}").unwrap();
-        assert_ne!(
-            first,
+        assert_eq!(
+            before,
             pairing_fingerprint(&cfg),
-            "a re-pair to another chat identity"
+            "the owner writing the introduction is not a new pairing"
         );
+        std::fs::write(introduction_path(&cfg), "{\"chatDid\":\"did:example:b\"}").unwrap();
+        assert_eq!(before, pairing_fingerprint(&cfg), "nor is a later one");
         std::fs::write(granter_path(&cfg), "{}").unwrap();
-        assert_ne!(first, pairing_fingerprint(&cfg));
+        let granted = pairing_fingerprint(&cfg);
+        assert_ne!(before, granted, "a new granter is a new pairing");
+        std::fs::write(&cfg, "{\"sessionKey\":\"b\"}").unwrap();
+        assert_ne!(granted, pairing_fingerprint(&cfg), "so is a new config");
+    }
+
+    /// The first start after `pair`: the owner applies the introduction, and the session it is reading from must not be
+    /// reopened for it (a chat already handed to that session would be lost).
+    #[test]
+    fn the_owner_writing_the_introduction_is_not_a_new_pairing() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path().join("config.json");
+        std::fs::write(&cfg, "{\"sessionKey\":\"a\"}").unwrap();
+        let mut watch = PairingWatch::open(&cfg);
+        assert!(!watch.changed());
+        std::fs::write(introduction_path(&cfg), "{\"chatDid\":\"did:example:a\"}").unwrap();
+        assert!(!watch.changed(), "the first introduction");
+        std::fs::write(introduction_path(&cfg), "{\"chatDid\":\"did:example:b\"}").unwrap();
+        assert!(!watch.changed(), "a later introduction on the same pairing");
+    }
+
+    #[test]
+    fn a_re_pair_is_still_a_new_pairing() {
+        // The config or granter rewritten.
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path().join("config.json");
+        std::fs::write(&cfg, "{\"sessionKey\":\"a\"}").unwrap();
+        let mut watch = PairingWatch::open(&cfg);
+        std::fs::write(introduction_path(&cfg), "{}").unwrap();
+        assert!(!watch.changed());
+        std::fs::write(granter_path(&cfg), "{\"did\":\"did:example:g\"}").unwrap();
+        assert!(watch.changed(), "a new granter");
+        let mut watch = PairingWatch::open(&cfg);
+        std::fs::write(&cfg, "{\"sessionKey\":\"b\"}").unwrap();
+        assert!(watch.changed(), "a new config");
+
+        // Config and granter byte for byte the same, but `pair` deleted the introduction the owner had written.
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path().join("config.json");
+        std::fs::write(&cfg, "{\"sessionKey\":\"a\"}").unwrap();
+        let mut watch = PairingWatch::open(&cfg);
+        std::fs::write(introduction_path(&cfg), "{}").unwrap();
+        assert!(!watch.changed(), "seen");
+        start_after_pairing(&cfg, Utc::now(), None).unwrap();
+        assert!(watch.changed(), "the introduction deleted by `pair`");
+        assert!(watch.changed(), "and it stays seen");
+
+        // Opened with the introduction already there (a later start): its deletion is a new pairing.
+        std::fs::write(introduction_path(&cfg), "{}").unwrap();
+        let mut watch = PairingWatch::open(&cfg);
+        assert!(!watch.changed());
+        std::fs::remove_file(introduction_path(&cfg)).unwrap();
+        assert!(watch.changed());
     }
 }

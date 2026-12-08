@@ -1729,7 +1729,7 @@ async fn run_connect_owner(
 ) -> anyhow::Result<()> {
     use vta_agent_memory::connect::owner;
     loop {
-        let pairing = owner::pairing_fingerprint(config_path);
+        let mut pairing = owner::PairingWatch::open(config_path);
         let cfg = lazy.config().await?;
         let session_key = cfg.identity.session_key.clone();
         let session = vta_sdk::session::SessionStore::new(
@@ -1768,9 +1768,11 @@ async fn run_connect_owner(
             vta_did: cfg.identity.vta_did.clone(),
         };
         // Checked before each receive (every `POLL_SECS`), so a new pairing is taken up within about 20 s.
-        let changed = || owner::pairing_fingerprint(config_path) != pairing;
-        owner::run_reconnecting(&mut source, &mut inbound, &mut refusals, changed).await;
-        if owner::pairing_fingerprint(config_path) == pairing {
+        owner::run_reconnecting(&mut source, &mut inbound, &mut refusals, || {
+            pairing.changed()
+        })
+        .await;
+        if !pairing.changed() {
             return Ok(());
         }
         tracing::info!(
